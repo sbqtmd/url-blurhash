@@ -36,10 +36,6 @@ function normalizeImageUrl(value: string) {
   return parsed.toString();
 }
 
-function getProxyUrl(imageUrl: string) {
-  return `/api/image?url=${encodeURIComponent(imageUrl)}`;
-}
-
 function getScaledSize(width: number, height: number) {
   const scale = Math.min(1, MAX_CANVAS_SIZE / Math.max(width, height));
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
@@ -58,8 +54,9 @@ function loadImage(src: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
     image.decoding = "async";
+    image.crossOrigin = "anonymous";
     image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("图片加载失败，请确认文件或地址有效。"));
+    image.onerror = () => reject(new Error("图片加载失败。远程图片必须允许跨域读取（CORS）；请检查图片地址或改用本地图片文件。"));
     image.src = src;
   });
 }
@@ -155,7 +152,7 @@ export default function App() {
     for (const rawUrl of uniqueUrls) {
       try {
         const normalizedUrl = normalizeImageUrl(rawUrl);
-        const item = await generateFromSource(getProxyUrl(normalizedUrl), normalizedUrl, normalizedUrl);
+        const item = await generateFromSource(normalizedUrl, normalizedUrl, normalizedUrl);
         nextResults.push(item);
         setResults([...nextResults]);
       } catch (reason) {
@@ -257,7 +254,7 @@ export default function App() {
           <div>
             <p className="eyebrow">URL to BlurHash</p>
             <h1 id="page-title">图片 URL 转 BlurHash</h1>
-            <p className="title-copy">支持单张、批量 URL 和本地图片拖放生成。</p>
+            <p className="title-copy">纯浏览器处理：支持单张、批量 URL 和本地图片拖放。</p>
           </div>
         </div>
 
@@ -273,7 +270,7 @@ export default function App() {
               <span>生成</span>
             </button>
           </div>
-          <p className="helper-text">可粘贴图片链接、Markdown 图片或带 #blurhash 的链接。</p>
+          <p className="helper-text">远程图片需允许 CORS；也可直接拖放本地图片，不会上传文件。</p>
         </form>
 
         <form className="batch-form" onSubmit={handleBatchSubmit}>

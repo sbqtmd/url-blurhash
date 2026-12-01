@@ -85,9 +85,17 @@ async function generateFromSource(src: string, label: string, markdownUrl?: stri
 }
 
 function extractImageUrlFromText(value: string) {
-  const match = value.match(/https?:\/\/[^\s)\]]+/i);
-  return match ? match[0] : "";
+  const lower = value.toLowerCase();
+  const httpIndex = lower.indexOf("http://");
+  const httpsIndex = lower.indexOf("https://");
+  const candidates = [httpIndex, httpsIndex].filter((index) => index >= 0);
+  if (!candidates.length) return "";
+  const candidate = value.slice(Math.min(...candidates)).split(" ")[0].split("\n")[0].split("\t")[0];
+  let result = candidate;
+  while (result.endsWith(")") || result.endsWith("]")) result = result.slice(0, -1);
+  return result;
 }
+
 
 export default function App() {
   const [url, setUrl] = useState("");

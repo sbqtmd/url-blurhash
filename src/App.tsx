@@ -1,6 +1,6 @@
 import { encode } from "blurhash";
 import { Check, Clipboard, Copy, ImageIcon, Loader2, UploadCloud } from "lucide-react";
-import { type ClipboardEvent, type DragEvent, type FormEvent, useEffect, useRef, useState } from "react";
+import { type DragEvent, type FormEvent, useEffect, useRef, useState } from "react";
 import logo from "./logo.png";
 
 const BLURHASH_COMPONENT_X = 4;
@@ -156,7 +156,6 @@ function parseBatchUrls(value: string) {
 
 
 export default function App() {
-  const [url, setUrl] = useState("");
   const [batchText, setBatchText] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const [results, setResults] = useState<GeneratedItem[]>([]);
@@ -250,22 +249,7 @@ export default function App() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const extractedUrl = extractImageUrlFromText(url);
-    if (extractedUrl && extractedUrl !== url.trim()) setUrl(extractedUrl);
-    await generateUrls([extractedUrl || url]);
-  }
-
-  async function handleBatchSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
     await generateUrls(parseBatchUrls(batchText));
-  }
-
-  function handlePaste(event: ClipboardEvent<HTMLInputElement>) {
-    const extractedUrl = extractImageUrlFromText(event.clipboardData.getData("text"));
-    if (!extractedUrl) return;
-    event.preventDefault();
-    setUrl(extractedUrl);
-    void generateUrls([extractedUrl]);
   }
 
   function handleDrop(event: DragEvent<HTMLElement>) {
@@ -307,29 +291,17 @@ export default function App() {
         </div>
 
         <form className="url-form" onSubmit={handleSubmit}>
-          <label htmlFor="image-url">单张图片地址</label>
-          <div className="input-row">
-            <input id="image-url" inputMode="url" autoCapitalize="none" autoCorrect="off"
-              placeholder="https://example.com/image.jpg" value={url}
-              onChange={(event) => setUrl(event.target.value)} onPaste={handlePaste}
-              disabled={status === "loading"} />
-            <button className="primary-button" type="submit" disabled={status === "loading"}>
-              {status === "loading" ? <Loader2 className="spin" size={20} /> : <ImageIcon size={20} />}
-              <span>生成</span>
-            </button>
-          </div>
-          <p className="helper-text">远程图片需允许 CORS；也可直接拖放本地图片，不会上传文件。</p>
-        </form>
-
-        <form className="batch-form" onSubmit={handleBatchSubmit}>
-          <label htmlFor="batch-urls">批量图片地址 <span>最多 20 个，每行一个</span></label>
-          <textarea id="batch-urls" rows={4} value={batchText}
+          <label htmlFor="image-urls">图片地址 <span>单张或批量，最多 20 个，每行一个</span></label>
+          <textarea id="image-urls" rows={5} value={batchText}
             onChange={(event) => setBatchText(event.target.value)}
-            placeholder={"https://example.com/one.jpg\nhttps://example.com/two.png"}
+            placeholder={"粘贴一个或多个图片 URL，每行一个\nhttps://example.com/one.jpg\nhttps://example.com/two.png"}
+            autoCapitalize="none" autoCorrect="off" spellCheck={false}
             disabled={status === "loading"} />
-          <button className="secondary-button" type="submit" disabled={status === "loading"}>
-            {status === "loading" ? "处理中…" : "批量生成"}
+          <button className="primary-button" type="submit" disabled={status === "loading"}>
+            {status === "loading" ? <Loader2 className="spin" size={20} /> : <ImageIcon size={20} />}
+            <span>生成 BlurHash</span>
           </button>
+          <p className="helper-text">支持普通 URL、Markdown 图片链接和多行粘贴。远程图片需允许 CORS；也可拖放本地图片，不会上传文件。</p>
         </form>
 
         <div className="drop-zone" onClick={() => fileInputRef.current?.click()} role="button" tabIndex={0}

@@ -85,7 +85,7 @@ async function generateFromSource(src: string, label: string, markdownUrl?: stri
 }
 
 function extractImageUrlFromText(value: string) {
-  const match = value.match(/https?:\\/\\/[^\\s)\\]]+/i);
+  const match = value.match(/https?:\/\/[^\s)\]]+/i);
   return match ? match[0] : "";
 }
 
@@ -170,7 +170,7 @@ export default function App() {
 
   async function handleBatchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await generateUrls(batchText.split(/[\\n,;]+/));
+    await generateUrls(batchText.split(/[\n,;]+/));
   }
 
   function handlePaste(event: ClipboardEvent<HTMLInputElement>) {
@@ -198,8 +198,8 @@ export default function App() {
     }
   }
 
-  const allHashes = results.map((item) => item.blurhash).join("\\n");
-  const allMarkdown = results.filter((item) => item.markdown).map((item) => item.markdown).join("\\n");
+  const allHashes = results.map((item) => item.blurhash).join("\n");
+  const allMarkdown = results.filter((item) => item.markdown).map((item) => item.markdown).join("\n");
 
   return (
     <main className="page-shell">
@@ -238,7 +238,7 @@ export default function App() {
           <label htmlFor="batch-urls">批量图片地址 <span>最多 20 个，每行一个</span></label>
           <textarea id="batch-urls" rows={4} value={batchText}
             onChange={(event) => setBatchText(event.target.value)}
-            placeholder={"https://example.com/one.jpg\\nhttps://example.com/two.png"}
+            placeholder={"https://example.com/one.jpg\nhttps://example.com/two.png"}
             disabled={status === "loading"} />
           <button className="secondary-button" type="submit" disabled={status === "loading"}>
             {status === "loading" ? "处理中…" : "批量生成"}

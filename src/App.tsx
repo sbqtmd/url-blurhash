@@ -1,6 +1,6 @@
 import { encode } from "blurhash";
 import { Check, Clipboard, Copy, ImageIcon, Loader2, UploadCloud } from "lucide-react";
-import { type ClipboardEvent, type DragEvent, type FormEvent, useRef, useState } from "react";
+import { type ClipboardEvent, type DragEvent, type FormEvent, useEffect, useRef, useState } from "react";
 import logo from "./logo.png";
 
 const BLURHASH_COMPONENT_X = 4;
@@ -19,7 +19,7 @@ const ACCEPTED_FILE_TYPES = new Set([
 
 type Status = "idle" | "loading" | "success" | "error";
 type ImageMeta = { url: string; width: number; height: number; fileName: string };
-type GeneratedItem = { id: string; blurhash: string; meta: ImageMeta; previewUrl: string; markdown: string };
+type GeneratedItem = { id: string; blurhash: string; meta: ImageMeta; previewUrl: string; markdown: string; fragment: string };
 
 function normalizeImageUrl(value: string) {
   const trimmed = value.trim();
@@ -81,7 +81,7 @@ async function generateFromSource(src: string, label: string, markdownUrl?: stri
   const meta = { url: markdownUrl || label, width: originalWidth, height: originalHeight, fileName: getFileName(markdownUrl || label) };
   const fragment = `#blurhash=${encodeURIComponent(blurhash)}&width=${meta.width}&height=${meta.height}`;
   const markdown = markdownUrl ? `![${meta.fileName}](${markdownUrl}${fragment})` : "";
-  return { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, blurhash, meta, previewUrl: src, markdown };
+  return { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, blurhash, meta, previewUrl: src, markdown, fragment: markdownUrl ? `${markdownUrl}#blurhash=${encodeURIComponent(blurhash)}&width=${meta.width}&height=${meta.height}` : "" };
 }
 
 function extractImageUrlFromText(value: string) {
@@ -106,6 +106,17 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const [copied, setCopied] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const objectUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => () => {
+    objectUrlsRef.current.forEach((objectUrl) => URL.revokeObjectURL(objectUrl));
+    objectUrlsRef.current = [];
+  }, []);
+
+  function releaseLocalPreviews() {
+    objectUrlsRef.current.forEach((objectUrl) => URL.revokeObjectURL(objectUrl));
+    objectUrlsRef.current = [];
+  }
 
   async function generateUrls(values: string[]) {
     const uniqueUrls = [...new Set(values.map((value) => value.trim()).filter(Boolean))];
@@ -120,6 +131,7 @@ export default function App() {
       return;
     }
 
+    releaseLocalPreviews();
     setStatus("loading");
     setError("");
     setResults([]);
@@ -148,6 +160,7 @@ export default function App() {
       return;
     }
     if (!files.length) return;
+    releaseLocalPreviews();
     setStatus("loading");
     setError("");
     setResults([]);
@@ -165,6 +178,7 @@ export default function App() {
       const objectUrl = URL.createObjectURL(file);
       try {
         const item = await generateFromSource(objectUrl, file.name);
+        objectUrlsRef.current.push(objectUrl);
         nextResults.push(item);
         setResults([...nextResults]);
       } catch (reason) {
@@ -298,6 +312,9 @@ export default function App() {
                     </button>
                     {item.markdown && <button className="secondary-button" type="button" onClick={() => void copyText(`md-${item.id}`, item.markdown)}>
                       {copied === `md-${item.id}` ? <Check size={16} /> : <Copy size={16} />} 复制 Markdown
+                    </button>}
+                    {item.fragment && <button className="secondary-button" type="button" onClick={() => void copyText(`fragment-${item.id}`, item.fragment)}>
+                      {copied === `fragment-${item.id}` ? <Check size={16} /> : <Clipboard size={16} />} 复制 Fragment URL
                     </button>}
                   </div>
                 </div>

@@ -1,4 +1,5 @@
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_URL_LENGTH = 2048;
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_REDIRECTS = 3;
 
@@ -12,6 +13,23 @@ const ALLOWED_IMAGE_TYPES = new Set([
   "image/png",
   "image/webp",
 ]);
+
+const SPECIAL_USE_SUFFIXES = [
+  ".localhost",
+  ".local",
+  ".internal",
+  ".test",
+  ".invalid",
+  ".example",
+  ".onion",
+  ".arpa",
+  ".home",
+  ".lan",
+  ".corp",
+  ".intranet",
+  ".private",
+  ".svc",
+];
 
 const responseHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -34,12 +52,38 @@ function jsonError(message, status = 400) {
 
 function isIpLiteral(hostname) {
   // URL canonicalizes many non-standard IPv4 spellings before this check.
+  // IPv6 literals are enclosed in brackets and therefore also rejected.
   return hostname.startsWith("[") ||
     hostname.includes(":") ||
     /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
 }
 
+function isPublicHostname(hostname) {
+  // A public image host must be a fully-qualified DNS name, not a local
+  // single-label hostname. URL has already normalized IDNs to ASCII.
+  if (!hostname.includes(".") || hostname.length > 253) return false;
+
+  const labels = hostname.split(".");
+  if (labels.some((label) =>
+    !label ||
+    label.length > 63 ||
+    !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)
+  )) {
+    return false;
+  }
+
+  if (/^\d+$/.test(labels[labels.length - 1])) return false;
+
+  return !SPECIAL_USE_SUFFIXES.some((suffix) =>
+    hostname === suffix.slice(1) || hostname.endsWith(suffix)
+  );
+}
+
 function validateImageUrl(value) {
+  if (typeof value !== "string" || value.length > MAX_URL_LENGTH) {
+    throw new Error("图片 URL 无效或过长。");
+  }
+
   let url;
   try {
     url = value instanceof URL ? new URL(value.toString()) : new URL(value);
@@ -60,18 +104,8 @@ function validateImageUrl(value) {
     throw new Error("不允许直接请求 IP 地址，请使用公开网站域名。");
   }
 
-  if (
-    hostname === "localhost" ||
-    hostname.endsWith(".localhost") ||
-    hostname === "local" ||
-    hostname.endsWith(".local") ||
-    hostname === "internal" ||
-    hostname.endsWith(".internal") ||
-    hostname.endsWith(".test") ||
-    hostname.endsWith(".invalid") ||
-    hostname.endsWith(".example")
-  ) {
-    throw new Error("不允许请求本机或特殊用途域名。");
+  if (!isPublicHostname(hostname)) {
+    throw new Error("不允许请求本机、内网或特殊用途域名。");
   }
 
   // Explicit ports are unnecessary for public image URLs and increase risk.
@@ -161,7 +195,11 @@ export async function onRequestGet({ request }) {
       }
 
       try {
-        currentUrl = validateImageUrl(new URL(location, currentUrl));
+        const nextUrl = validateImageUrl(new URL(location, currentUrl).toString());
+        if (currentUrl.protocol === "https:" && nextUrl.protocol === "http:") {
+          return jsonError("不允许从 HTTPS 图片地址降级重定向到 HTTP。", 403);
+        }
+        currentUrl = nextUrl;
       } catch (error) {
         return jsonError(
           error instanceof Error ? error.message : "重定向目标不安全。",
@@ -201,6 +239,9 @@ export async function onRequestGet({ request }) {
     // Buffer and validate the complete body before returning 200. This ensures
     // oversize and interrupted downloads become proper HTTP errors, not broken 200s.
     const imageBytes = await readLimitedBody(upstream.body, MAX_IMAGE_BYTES);
+    if (imageBytes.byteLength === 0) {
+      return jsonError("远程图片内容为空。", 502);
+    }
 
     return new Response(imageBytes, {
       status: 200,

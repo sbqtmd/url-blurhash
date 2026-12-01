@@ -95,13 +95,13 @@ function extractImageUrlFromText(value: string) {
   const httpsIndex = lower.indexOf("https://");
   const candidates = [httpIndex, httpsIndex].filter((index) => index >= 0);
   if (!candidates.length) return "";
-  let result = trimmed.slice(Math.min(...candidates)).split(/\\s/)[0];
+  let result = trimmed.slice(Math.min(...candidates)).split(/\s/)[0];
   while (result.endsWith(")") || result.endsWith("]")) result = result.slice(0, -1);
   return result;
 }
 
 function parseBatchUrls(value: string) {
-  return value.split(/\\r?\\n/).map((line) => {
+  return value.split(/\r?\n/).map((line) => {
     const trimmed = line.trim();
     if (trimmed.startsWith("![") && trimmed.includes("](") && trimmed.endsWith(")")) {
       return trimmed.slice(trimmed.indexOf("](") + 2, -1).trim();
@@ -163,7 +163,7 @@ export default function App() {
       }
     }
     setStatus(nextResults.length ? "success" : "error");
-    if (failures.length) setError(\`以下项目处理失败：\n\${failures.join("\n")}\`);
+    if (failures.length) setError(`以下项目处理失败：\n${failures.join("\n")}`);
     else setError("");
   }
 
@@ -202,7 +202,7 @@ export default function App() {
       }
     }
     setStatus(nextResults.length ? "success" : "error");
-    setError(failures.length ? \`部分文件未能处理：\n\${failures.join("\n")}\` : "");
+    setError(failures.length ? `部分文件未能处理：\n${failures.join("\n")}` : "");
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {

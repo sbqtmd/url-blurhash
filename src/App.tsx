@@ -143,7 +143,7 @@ function parseImageUrls(value: string) {
       urls.push(match[0].replace(/[)\]]+$/, ""));
     }
   }
-  return [...new Set(urls.filter(Boolean))];
+  return urls.filter(Boolean);
 }
 
 function extractImageUrlFromText(value: string) {
@@ -176,13 +176,13 @@ export default function App() {
   }
 
   async function generateUrls(values: string[]) {
-    const uniqueUrls = [...new Set(values.map((value) => value.trim()).filter(Boolean))];
-    if (!uniqueUrls.length) {
+    const imageUrls = values.map((value) => value.trim()).filter(Boolean);
+    if (!imageUrls.length) {
       setStatus("error");
       setError("请至少输入一个图片 URL。");
       return;
     }
-    if (uniqueUrls.length > MAX_BATCH_ITEMS) {
+    if (imageUrls.length > MAX_BATCH_ITEMS) {
       setStatus("error");
       setError(`单次最多处理 ${MAX_BATCH_ITEMS} 个 URL，请分批提交。`);
       return;
@@ -194,7 +194,7 @@ export default function App() {
     setResults([]);
     const nextResults: GeneratedItem[] = [];
     const failures: string[] = [];
-    for (const rawUrl of uniqueUrls) {
+    for (const rawUrl of imageUrls) {
       try {
         const normalizedUrl = normalizeImageUrl(rawUrl);
         const item = await generateFromSource(normalizedUrl, normalizedUrl, normalizedUrl);

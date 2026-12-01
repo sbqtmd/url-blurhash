@@ -8,9 +8,12 @@
 ## 功能
 
 - 输入单个图片 URL 并生成 BlurHash
+- 批量粘贴最多 20 个图片 URL，逐个生成并支持一键复制全部 Hash 或 Markdown
+- 拖放或选择最多 20 张本地图片生成 BlurHash（每张最大 10MB）
 - 通过 Cloudflare Pages Function 代理图片，绕开常见图床 CORS 限制
 - 移动端优先的单列界面
 - 图片预览、原始 BlurHash 和可直接贴进 Markdown 的图片语法
+- 本地图片直接在浏览器中处理，不会上传到代理服务
 - 一键复制结果
 - 输入框支持直接粘贴图片链接、Markdown 图片或带 `#blurhash` 的链接
 - 前端结果区会输出两种内容：
@@ -66,7 +69,7 @@ npx wrangler pages dev dist
 GET /api/image?url=<encoded-image-url>
 ```
 
-这个接口只允许 `http` 和 `https` URL，并且只转发 `image/*` 响应。
+这个接口只允许公开 DNS 主机名上的 `http` 和 `https` URL，拒绝 IP 字面量、特殊用途域名和自定义端口；手动校验每次重定向，只接受 PNG、JPEG、GIF、WebP、AVIF、BMP，响应体限制为 10MB。
 
 ### 5. 发布前先本地验收
 

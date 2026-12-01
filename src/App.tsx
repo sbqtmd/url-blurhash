@@ -1,38 +1,38 @@
 import { encode } from "blurhash";
-import { Check, Clipboard, Copy, ImageIcon, Loader2 } from "lucide-react";
-import { type ClipboardEvent, type FormEvent, useMemo, useState } from "react";
+import { Check, Clipboard, Copy, ImageIcon, Loader2, UploadCloud } from "lucide-react";
+import { type ClipboardEvent, type DragEvent, type FormEvent, useRef, useState } from "react";
 import logo from "./logo.png";
 
 const BLURHASH_COMPONENT_X = 4;
 const BLURHASH_COMPONENT_Y = 3;
 const MAX_CANVAS_SIZE = 512;
+const MAX_BATCH_ITEMS = 20;
+const MAX_LOCAL_FILE_BYTES = 10 * 1024 * 1024;
+const ACCEPTED_FILE_TYPES = new Set([
+  "image/avif",
+  "image/bmp",
+  "image/gif",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
 
 type Status = "idle" | "loading" | "success" | "error";
-
-type ImageMeta = {
-  url: string;
-  width: number;
-  height: number;
-  fileName: string;
-};
+type ImageMeta = { url: string; width: number; height: number; fileName: string };
+type GeneratedItem = { id: string; blurhash: string; meta: ImageMeta; previewUrl: string; markdown: string };
 
 function normalizeImageUrl(value: string) {
   const trimmed = value.trim();
-  if (!trimmed) {
-    throw new Error("请先输入图片 URL。");
-  }
-
+  if (!trimmed) throw new Error("请先输入图片 URL。");
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
     throw new Error("URL 格式不正确，请输入完整的 http 或 https 地址。");
   }
-
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new Error("只支持 http 或 https 图片地址。");
   }
-
   return parsed.toString();
 }
 
@@ -42,303 +42,255 @@ function getProxyUrl(imageUrl: string) {
 
 function getScaledSize(width: number, height: number) {
   const scale = Math.min(1, MAX_CANVAS_SIZE / Math.max(width, height));
-  return {
-    width: Math.max(1, Math.round(width * scale)),
-    height: Math.max(1, Math.round(height * scale)),
-  };
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
 function getFileName(imageUrl: string) {
   try {
-    const pathname = new URL(imageUrl).pathname;
-    const segments = pathname.split("/").filter(Boolean);
-    const lastSegment = segments[segments.length - 1];
-    return lastSegment ? decodeURIComponent(lastSegment) : "image";
+    const segments = new URL(imageUrl).pathname.split("/").filter(Boolean);
+    return segments.length ? decodeURIComponent(segments[segments.length - 1]) : "image";
   } catch {
-    return "image";
+    return imageUrl;
   }
 }
 
 function loadImage(src: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
-    image.crossOrigin = "anonymous";
     image.decoding = "async";
     image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("图片加载失败，请确认地址可以公开访问。"));
+    image.onerror = () => reject(new Error("图片加载失败，请确认文件或地址有效。"));
     image.src = src;
   });
 }
 
-async function loadImageMetaAndBlurHash(imageUrl: string) {
-  const image = await loadImage(getProxyUrl(imageUrl));
+async function generateFromSource(src: string, label: string, markdownUrl?: string): Promise<GeneratedItem> {
+  const image = await loadImage(src);
+  const originalWidth = image.naturalWidth || image.width;
+  const originalHeight = image.naturalHeight || image.height;
+  if (!originalWidth || !originalHeight) throw new Error("无法读取图片尺寸。");
+  const size = getScaledSize(originalWidth, originalHeight);
   const canvas = document.createElement("canvas");
-  const size = getScaledSize(image.naturalWidth || image.width, image.naturalHeight || image.height);
   canvas.width = size.width;
   canvas.height = size.height;
-
   const context = canvas.getContext("2d");
-  if (!context) {
-    throw new Error("当前浏览器不支持 canvas，无法生成 BlurHash。");
-  }
-
+  if (!context) throw new Error("当前浏览器不支持 canvas，无法生成 BlurHash。");
   context.drawImage(image, 0, 0, size.width, size.height);
   const imageData = context.getImageData(0, 0, size.width, size.height);
-
-  const blurhash = encode(
-    imageData.data,
-    size.width,
-    size.height,
-    BLURHASH_COMPONENT_X,
-    BLURHASH_COMPONENT_Y,
-  );
-
-  return {
-    blurhash,
-    meta: {
-      url: imageUrl,
-      width: image.naturalWidth || image.width,
-      height: image.naturalHeight || image.height,
-      fileName: getFileName(imageUrl),
-    },
-  };
-}
-
-function buildMarkdownSnippet(meta: ImageMeta, blurhash: string) {
+  const blurhash = encode(imageData.data, size.width, size.height, BLURHASH_COMPONENT_X, BLURHASH_COMPONENT_Y);
+  const meta = { url: markdownUrl || label, width: originalWidth, height: originalHeight, fileName: getFileName(markdownUrl || label) };
   const fragment = `#blurhash=${encodeURIComponent(blurhash)}&width=${meta.width}&height=${meta.height}`;
-  return `![${meta.fileName}](${meta.url}${fragment})`;
-}
-
-function buildFragmentUrl(meta: ImageMeta, blurhash: string) {
-  return `${meta.url}#blurhash=${encodeURIComponent(blurhash)}&width=${meta.width}&height=${meta.height}`;
+  const markdown = markdownUrl ? `![${meta.fileName}](${markdownUrl}${fragment})` : "";
+  return { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, blurhash, meta, previewUrl: src, markdown };
 }
 
 function extractImageUrlFromText(value: string) {
-  const match = value.match(/https?:\/\/[^\s)\]]+/i);
+  const match = value.match(/https?:\\/\\/[^\\s)\\]]+/i);
   return match ? match[0] : "";
 }
 
 export default function App() {
   const [url, setUrl] = useState("");
+  const [batchText, setBatchText] = useState("");
   const [status, setStatus] = useState<Status>("idle");
-  const [blurhash, setBlurhash] = useState("");
-  const [previewUrl, setPreviewUrl] = useState("");
-  const [imageMeta, setImageMeta] = useState<ImageMeta | null>(null);
+  const [results, setResults] = useState<GeneratedItem[]>([]);
   const [error, setError] = useState("");
-  const [copyError, setCopyError] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
-  const [copiedFragment, setCopiedFragment] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [copied, setCopied] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const proxyPreviewUrl = useMemo(() => {
-    return previewUrl ? getProxyUrl(previewUrl) : "";
-  }, [previewUrl]);
-
-  const markdownSnippet = useMemo(() => {
-    if (!imageMeta || !blurhash) {
-      return "";
+  async function generateUrls(values: string[]) {
+    const uniqueUrls = [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+    if (!uniqueUrls.length) {
+      setStatus("error");
+      setError("请至少输入一个图片 URL。");
+      return;
+    }
+    if (uniqueUrls.length > MAX_BATCH_ITEMS) {
+      setStatus("error");
+      setError(`单次最多处理 ${MAX_BATCH_ITEMS} 个 URL，请分批提交。`);
+      return;
     }
 
-    return buildMarkdownSnippet(imageMeta, blurhash);
-  }, [imageMeta, blurhash]);
-
-  const fragmentUrl = useMemo(() => {
-    if (!imageMeta || !blurhash) {
-      return "";
-    }
-
-    return buildFragmentUrl(imageMeta, blurhash);
-  }, [imageMeta, blurhash]);
-
-  async function generateFromInput(imageUrl: string) {
     setStatus("loading");
     setError("");
-    setCopyError("");
-    setBlurhash("");
-    setCopied(false);
-    setCopiedMarkdown(false);
-    setCopiedFragment(false);
-
-    try {
-      const normalizedUrl = normalizeImageUrl(imageUrl);
-      const { blurhash: result, meta } = await loadImageMetaAndBlurHash(normalizedUrl);
-      setPreviewUrl(normalizedUrl);
-      setImageMeta(meta);
-      setBlurhash(result);
-      setStatus("success");
-    } catch (error) {
-      setPreviewUrl("");
-      setImageMeta(null);
-      setStatus("error");
-      setError(error instanceof Error ? error.message : "生成失败，请稍后再试。");
+    setResults([]);
+    const nextResults: GeneratedItem[] = [];
+    const failures: string[] = [];
+    for (const rawUrl of uniqueUrls) {
+      try {
+        const normalizedUrl = normalizeImageUrl(rawUrl);
+        const item = await generateFromSource(getProxyUrl(normalizedUrl), normalizedUrl, normalizedUrl);
+        nextResults.push(item);
+        setResults([...nextResults]);
+      } catch (reason) {
+        failures.push(`${rawUrl}: ${reason instanceof Error ? reason.message : "生成失败"}`);
+      }
     }
+    setStatus(nextResults.length ? "success" : "error");
+    if (failures.length) setError(`以下项目处理失败：\\n${failures.join("\\n")}`);
+    else setError("");
+  }
+
+  async function generateFiles(fileList: FileList | File[]) {
+    const files = Array.from(fileList);
+    if (!files.length) return;
+    setStatus("loading");
+    setError("");
+    setResults([]);
+    const nextResults: GeneratedItem[] = [];
+    const failures: string[] = [];
+    for (const file of files) {
+      if (!ACCEPTED_FILE_TYPES.has(file.type)) {
+        failures.push(`${file.name}: 不支持的图片格式`);
+        continue;
+      }
+      if (file.size > MAX_LOCAL_FILE_BYTES) {
+        failures.push(`${file.name}: 文件超过 10MB`);
+        continue;
+      }
+      const objectUrl = URL.createObjectURL(file);
+      try {
+        const item = await generateFromSource(objectUrl, file.name);
+        nextResults.push(item);
+        setResults([...nextResults]);
+      } catch (reason) {
+        URL.revokeObjectURL(objectUrl);
+        failures.push(`${file.name}: ${reason instanceof Error ? reason.message : "生成失败"}`);
+      }
+    }
+    setStatus(nextResults.length ? "success" : "error");
+    setError(failures.length ? `部分文件未能处理：\\n${failures.join("\\n")}` : "");
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await generateFromInput(url);
+    await generateUrls([url]);
+  }
+
+  async function handleBatchSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await generateUrls(batchText.split(/[\\n,;]+/));
   }
 
   function handlePaste(event: ClipboardEvent<HTMLInputElement>) {
-    const pastedText = event.clipboardData.getData("text");
-    const extractedUrl = extractImageUrlFromText(pastedText);
-    if (!extractedUrl) {
-      return;
-    }
-
+    const extractedUrl = extractImageUrlFromText(event.clipboardData.getData("text"));
+    if (!extractedUrl) return;
     event.preventDefault();
     setUrl(extractedUrl);
-    void generateFromInput(extractedUrl);
+    void generateUrls([extractedUrl]);
   }
 
-  async function handleCopy() {
-    if (!blurhash) {
-      return;
-    }
+  function handleDrop(event: DragEvent<HTMLElement>) {
+    event.preventDefault();
+    setDragging(false);
+    if (event.dataTransfer.files.length) void generateFiles(event.dataTransfer.files);
+  }
 
+  async function copyText(key: string, value: string) {
+    if (!value) return;
     try {
-      await navigator.clipboard.writeText(blurhash);
-      setCopied(true);
-      setCopyError("");
-      window.setTimeout(() => setCopied(false), 1800);
+      await navigator.clipboard.writeText(value);
+      setCopied(key);
+      window.setTimeout(() => setCopied((current) => current === key ? "" : current), 1800);
     } catch {
-      setCopied(false);
-      setCopyError("复制失败，请手动选中结果复制。");
+      setError("复制失败，请手动选中结果复制。");
     }
   }
 
-  async function handleCopyMarkdown() {
-    if (!markdownSnippet) {
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(markdownSnippet);
-      setCopiedMarkdown(true);
-      window.setTimeout(() => setCopiedMarkdown(false), 1800);
-      setCopyError("");
-    } catch {
-      setCopiedMarkdown(false);
-      setCopyError("复制 Markdown 失败，请手动复制下方内容。");
-    }
-  }
-
-  async function handleCopyFragment() {
-    if (!fragmentUrl) {
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(fragmentUrl);
-      setCopiedFragment(true);
-      window.setTimeout(() => setCopiedFragment(false), 1800);
-      setCopyError("");
-    } catch {
-      setCopiedFragment(false);
-      setCopyError("复制 Fragment 失败，请手动复制下方内容。");
-    }
-  }
+  const allHashes = results.map((item) => item.blurhash).join("\\n");
+  const allMarkdown = results.filter((item) => item.markdown).map((item) => item.markdown).join("\\n");
 
   return (
     <main className="page-shell">
-      <section className="tool-panel" aria-labelledby="page-title">
+      <section
+        className={`tool-panel${dragging ? " is-dragging" : ""}`}
+        aria-labelledby="page-title"
+        onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+        onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
+        onDrop={handleDrop}
+      >
         <div className="title-block">
           <img className="brand-logo" src={logo} alt="" aria-hidden="true" />
           <div>
             <p className="eyebrow">URL to BlurHash</p>
             <h1 id="page-title">图片 URL 转 BlurHash</h1>
-            <p className="title-copy">适合博客图床图片的 BlurHash 生成和 Markdown 直出。</p>
+            <p className="title-copy">支持单张、批量 URL 和本地图片拖放生成。</p>
           </div>
         </div>
 
         <form className="url-form" onSubmit={handleSubmit}>
-          <label htmlFor="image-url">图片地址</label>
+          <label htmlFor="image-url">单张图片地址</label>
           <div className="input-row">
-            <input
-              id="image-url"
-              inputMode="url"
-              autoCapitalize="none"
-              autoCorrect="off"
-              placeholder="https://example.com/image.jpg"
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              onPaste={handlePaste}
-              disabled={status === "loading"}
-            />
+            <input id="image-url" inputMode="url" autoCapitalize="none" autoCorrect="off"
+              placeholder="https://example.com/image.jpg" value={url}
+              onChange={(event) => setUrl(event.target.value)} onPaste={handlePaste}
+              disabled={status === "loading"} />
             <button className="primary-button" type="submit" disabled={status === "loading"}>
               {status === "loading" ? <Loader2 className="spin" size={20} /> : <ImageIcon size={20} />}
-              <span>{status === "loading" ? "生成中" : "生成"}</span>
+              <span>生成</span>
             </button>
           </div>
-          <p className="helper-text">可直接粘贴图片链接、Markdown 图片或带 #blurhash 的链接。</p>
+          <p className="helper-text">可粘贴图片链接、Markdown 图片或带 #blurhash 的链接。</p>
         </form>
 
-        {status === "error" && <p className="notice error">{error}</p>}
+        <form className="batch-form" onSubmit={handleBatchSubmit}>
+          <label htmlFor="batch-urls">批量图片地址 <span>最多 20 个，每行一个</span></label>
+          <textarea id="batch-urls" rows={4} value={batchText}
+            onChange={(event) => setBatchText(event.target.value)}
+            placeholder={"https://example.com/one.jpg\\nhttps://example.com/two.png"}
+            disabled={status === "loading"} />
+          <button className="secondary-button" type="submit" disabled={status === "loading"}>
+            {status === "loading" ? "处理中…" : "批量生成"}
+          </button>
+        </form>
 
-        {status === "success" && (
-          <div className="result-grid">
-            <div className="preview-area">
-              <img src={proxyPreviewUrl} alt="图片预览" />
-            </div>
+        <div className="drop-zone" onClick={() => fileInputRef.current?.click()} role="button" tabIndex={0}
+          onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") fileInputRef.current?.click(); }}>
+          <UploadCloud size={26} />
+          <strong>拖放图片到这里，或点击选择文件</strong>
+          <span>支持 PNG、JPEG、GIF、WebP、AVIF、BMP，单个文件最大 10MB</span>
+          <input ref={fileInputRef} className="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp"
+            multiple onChange={(event) => { if (event.target.files) void generateFiles(event.target.files); event.target.value = ""; }} />
+        </div>
 
-            <div className="result-area">
-              {imageMeta && (
-                <div className="meta-row" aria-label="图片信息">
-                  <span className="meta-chip">
-                    {imageMeta.width} × {imageMeta.height}
-                  </span>
-                  <span className="meta-chip">{imageMeta.fileName}</span>
-                </div>
-              )}
+        {status === "loading" && <p className="notice">正在处理图片，请稍候…</p>}
+        {error && <p className="notice error" role="alert">{error}</p>}
 
-              {markdownSnippet && (
-                <div className="markdown-block">
-                  <div className="result-heading">
-                    <span>Markdown 图片</span>
-                    <button
-                      className="icon-button"
-                      type="button"
-                      onClick={handleCopyMarkdown}
-                      aria-label="复制 Markdown 图片"
-                    >
-                      {copiedMarkdown ? <Check size={20} /> : <Copy size={20} />}
-                    </button>
-                  </div>
-                  <output className="hash-output">{markdownSnippet}</output>
-                  {copiedMarkdown && <p className="notice success">Markdown 已复制。</p>}
-                </div>
-              )}
-
-              {fragmentUrl && (
-                <div className="markdown-block">
-                  <div className="result-heading">
-                    <span>Fragment URL</span>
-                    <button
-                      className="icon-button"
-                      type="button"
-                      onClick={handleCopyFragment}
-                      aria-label="复制 Fragment URL"
-                    >
-                      {copiedFragment ? <Check size={20} /> : <Clipboard size={20} />}
-                    </button>
-                  </div>
-                  <output className="hash-output">{fragmentUrl}</output>
-                  {copiedFragment && <p className="notice success">Fragment 已复制。</p>}
-                </div>
-              )}
-
-              <div className="result-heading">
-                <span>BlurHash</span>
-                <button className="icon-button" type="button" onClick={handleCopy} aria-label="复制 BlurHash">
-                  {copied ? <Check size={20} /> : <Clipboard size={20} />}
+        {results.length > 0 && (
+          <section className="results-section" aria-label="生成结果">
+            <div className="results-toolbar">
+              <strong>生成结果（{results.length}）</strong>
+              <div className="toolbar-actions">
+                <button className="secondary-button" type="button" onClick={() => void copyText("all-hashes", allHashes)}>
+                  {copied === "all-hashes" ? <Check size={16} /> : <Copy size={16} />} 复制全部 Hash
                 </button>
+                {allMarkdown && <button className="secondary-button" type="button" onClick={() => void copyText("all-markdown", allMarkdown)}>
+                  {copied === "all-markdown" ? <Check size={16} /> : <Copy size={16} />} 复制全部 Markdown
+                </button>}
               </div>
-              <output className="hash-output">{blurhash}</output>
-              {copied && <p className="notice success">已复制到剪贴板。</p>}
-
-              {copyError && <p className="notice error">{copyError}</p>}
             </div>
-          </div>
+            {results.map((item, index) => (
+              <article className="result-card" key={item.id}>
+                <div className="result-preview"><img src={item.previewUrl} alt={item.meta.fileName} /></div>
+                <div className="result-details">
+                  <div className="result-heading">
+                    <span>{index + 1}. {item.meta.fileName}</span>
+                    <span className="meta-chip">{item.meta.width} × {item.meta.height}</span>
+                  </div>
+                  <output className="hash-output">{item.blurhash}</output>
+                  <div className="result-actions">
+                    <button className="secondary-button" type="button" onClick={() => void copyText(`hash-${item.id}`, item.blurhash)}>
+                      {copied === `hash-${item.id}` ? <Check size={16} /> : <Clipboard size={16} />} 复制 Hash
+                    </button>
+                    {item.markdown && <button className="secondary-button" type="button" onClick={() => void copyText(`md-${item.id}`, item.markdown)}>
+                      {copied === `md-${item.id}` ? <Check size={16} /> : <Copy size={16} />} 复制 Markdown
+                    </button>}
+                  </div>
+                </div>
+              </article>
+            ))}
+          </section>
         )}
       </section>
     </main>

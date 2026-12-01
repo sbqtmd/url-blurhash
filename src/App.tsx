@@ -134,6 +134,11 @@ export default function App() {
 
   async function generateFiles(fileList: FileList | File[]) {
     const files = Array.from(fileList);
+    if (files.length > MAX_BATCH_ITEMS) {
+      setStatus("error");
+      setError(`单次最多处理 ${MAX_BATCH_ITEMS} 张图片。`);
+      return;
+    }
     if (!files.length) return;
     setStatus("loading");
     setError("");

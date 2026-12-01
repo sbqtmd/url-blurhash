@@ -6,6 +6,8 @@ import logo from "./logo.png";
 const BLURHASH_COMPONENT_X = 4;
 const BLURHASH_COMPONENT_Y = 3;
 const MAX_CANVAS_SIZE = 512;
+const MAX_IMAGE_PIXELS = 20_000_000;
+const IMAGE_LOAD_TIMEOUT_MS = 20_000;
 const MAX_BATCH_ITEMS = 20;
 const MAX_LOCAL_FILE_BYTES = 10 * 1024 * 1024;
 const ACCEPTED_FILE_TYPES = new Set([
@@ -53,10 +55,29 @@ function getFileName(imageUrl: string) {
 function loadImage(src: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
+    const timeoutId = window.setTimeout(() => {
+      image.onload = null;
+      image.onerror = null;
+      image.onabort = null;
+      image.src = "";
+      reject(new Error("图片加载超时（20 秒）。请检查网络或更换图片地址。"));
+    }, IMAGE_LOAD_TIMEOUT_MS);
+    const cleanup = () => window.clearTimeout(timeoutId);
     image.decoding = "async";
     image.crossOrigin = "anonymous";
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("图片加载失败。远程图片必须允许跨域读取（CORS）；请检查图片地址或改用本地图片文件。"));
+    image.referrerPolicy = "no-referrer";
+    image.onload = () => {
+      cleanup();
+      resolve(image);
+    };
+    image.onerror = () => {
+      cleanup();
+      reject(new Error("图片加载失败。远程图片必须允许跨域读取（CORS）；请检查图片地址或改用本地图片文件。"));
+    };
+    image.onabort = () => {
+      cleanup();
+      reject(new Error("图片加载已取消。"));
+    };
     image.src = src;
   });
 }
@@ -65,7 +86,12 @@ async function generateFromSource(src: string, label: string, markdownUrl?: stri
   const image = await loadImage(src);
   const originalWidth = image.naturalWidth || image.width;
   const originalHeight = image.naturalHeight || image.height;
-  if (!originalWidth || !originalHeight) throw new Error("无法读取图片尺寸。");
+  if (!Number.isFinite(originalWidth) || !Number.isFinite(originalHeight) || originalWidth < 1 || originalHeight < 1) {
+    throw new Error("无法读取图片尺寸。");
+  }
+  if (originalWidth * originalHeight > MAX_IMAGE_PIXELS) {
+    throw new Error("图片尺寸过大（超过 2000 万像素）。请先缩小图片后重试。");
+  }
   const size = getScaledSize(originalWidth, originalHeight);
   const canvas = document.createElement("canvas");
   canvas.width = size.width;

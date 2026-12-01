@@ -73,7 +73,12 @@ async function generateFromSource(src: string, label: string, markdownUrl?: stri
   const context = canvas.getContext("2d");
   if (!context) throw new Error("当前浏览器不支持 canvas，无法生成 BlurHash。");
   context.drawImage(image, 0, 0, size.width, size.height);
-  const imageData = context.getImageData(0, 0, size.width, size.height);
+  let imageData: ImageData;
+  try {
+    imageData = context.getImageData(0, 0, size.width, size.height);
+  } catch {
+    throw new Error("浏览器禁止读取这张远程图片的像素。请确认图片源站已开放 CORS，或下载图片后改用本地文件。");
+  }
   const blurhash = encode(imageData.data, size.width, size.height, BLURHASH_COMPONENT_X, BLURHASH_COMPONENT_Y);
   const meta = { url: markdownUrl || label, width: originalWidth, height: originalHeight, fileName: getFileName(markdownUrl || label) };
   const fragment = `#blurhash=${encodeURIComponent(blurhash)}&width=${meta.width}&height=${meta.height}`;

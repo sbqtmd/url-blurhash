@@ -184,6 +184,7 @@ input:focus {
 }
 
 .notice {
+  white-space: pre-line;
   margin: 14px 0 0;
   padding: 12px 14px;
   border-radius: 8px;

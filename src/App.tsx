@@ -46,10 +46,22 @@ function getScaledSize(width: number, height: number) {
 function getFileName(imageUrl: string) {
   try {
     const segments = new URL(imageUrl).pathname.split("/").filter(Boolean);
-    return segments.length ? decodeURIComponent(segments[segments.length - 1]) : "image";
+    if (!segments.length) return "image";
+    try {
+      return decodeURIComponent(segments[segments.length - 1]);
+    } catch {
+      return segments[segments.length - 1];
+    }
   } catch {
-    return imageUrl;
+    return "image";
   }
+}
+
+function buildFragmentUrl(imageUrl: string, blurhash: string, width: number, height: number) {
+  const parsed = new URL(imageUrl);
+  parsed.hash = "";
+  parsed.hash = `blurhash=${encodeURIComponent(blurhash)}&width=${width}&height=${height}`;
+  return parsed.toString();
 }
 
 function loadImage(src: string) {
@@ -107,36 +119,34 @@ async function generateFromSource(src: string, label: string, markdownUrl?: stri
   }
   const blurhash = encode(imageData.data, size.width, size.height, BLURHASH_COMPONENT_X, BLURHASH_COMPONENT_Y);
   const meta = { url: markdownUrl || label, width: originalWidth, height: originalHeight, fileName: getFileName(markdownUrl || label) };
-  const fragment = `#blurhash=${encodeURIComponent(blurhash)}&width=${meta.width}&height=${meta.height}`;
-  const markdown = markdownUrl ? `![${meta.fileName}](${markdownUrl}${fragment})` : "";
-  return { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, blurhash, meta, previewUrl: src, markdown, fragment: markdownUrl ? `${markdownUrl}#blurhash=${encodeURIComponent(blurhash)}&width=${meta.width}&height=${meta.height}` : "" };
+  const fragment = markdownUrl ? buildFragmentUrl(markdownUrl, blurhash, meta.width, meta.height) : "";
+  const markdown = fragment ? `![${meta.fileName}](${fragment})` : "";
+  return { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, blurhash, meta, previewUrl: src, markdown, fragment };
+}
+
+function parseImageUrls(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return [];
+
+  const markdownMatches = [...trimmed.matchAll(/!\\[[^\\]]*\\]\\((https?:\\/\\/[^\\s)]+)\\)/gi)];
+  if (markdownMatches.length) return markdownMatches.map((match) => match[1]);
+
+  const angleMatches = [...trimmed.matchAll(/<\\s*(https?:\\/\\/[^>\\s]+)\\s*>/gi)];
+  if (angleMatches.length) return angleMatches.map((match) => match[1]);
+
+  const urls = [...trimmed.matchAll(/https?:\\/\\/[^\\s<>]+/gi)]
+    .map((match) => match[0].replace(/[),;]+$/, ""));
+  if (urls.length) return urls.filter(Boolean);
+
+  return trimmed.split(/\\r?\\n/).map((line) => line.trim()).filter(Boolean);
 }
 
 function extractImageUrlFromText(value: string) {
-  const trimmed = value.trim();
-  if (trimmed.startsWith("![") && trimmed.includes("](") && trimmed.endsWith(")")) {
-    const opening = trimmed.indexOf("](") + 2;
-    return trimmed.slice(opening, -1);
-  }
-  const lower = trimmed.toLowerCase();
-  const httpIndex = lower.indexOf("http://");
-  const httpsIndex = lower.indexOf("https://");
-  const candidates = [httpIndex, httpsIndex].filter((index) => index >= 0);
-  if (!candidates.length) return "";
-  let result = trimmed.slice(Math.min(...candidates)).split(/\s/)[0];
-  while (result.endsWith(")") || result.endsWith("]")) result = result.slice(0, -1);
-  return result;
+  return parseImageUrls(value)[0] || "";
 }
 
 function parseBatchUrls(value: string) {
-  return value.split(/\r?\n/).map((line) => {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("![") && trimmed.includes("](") && trimmed.endsWith(")")) {
-      return trimmed.slice(trimmed.indexOf("](") + 2, -1).trim();
-    }
-    if (trimmed.startsWith("<") && trimmed.endsWith(">")) return trimmed.slice(1, -1).trim();
-    return trimmed;
-  }).filter(Boolean);
+  return [...new Set(parseImageUrls(value))];
 }
 
 
@@ -235,7 +245,9 @@ export default function App() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await generateUrls([url]);
+    const extractedUrl = extractImageUrlFromText(url);
+    if (extractedUrl && extractedUrl !== url.trim()) setUrl(extractedUrl);
+    await generateUrls([extractedUrl || url]);
   }
 
   async function handleBatchSubmit(event: FormEvent<HTMLFormElement>) {

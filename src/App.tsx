@@ -125,20 +125,25 @@ async function generateFromSource(src: string, label: string, markdownUrl?: stri
 }
 
 function parseImageUrls(value: string) {
-  const trimmed = value.trim();
-  if (!trimmed) return [];
+  const urls: string[] = [];
+  for (const rawLine of value.split(/\r?\n/)) {
+    let line = rawLine.trim();
+    if (!line) continue;
 
-  const markdownMatches = [...trimmed.matchAll(/!\\[[^\\]]*\\]\\((https?:\\/\\/[^\\s)]+)\\)/gi)];
-  if (markdownMatches.length) return markdownMatches.map((match) => match[1]);
+    const markdownPattern = /!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/gi;
+    for (const match of line.matchAll(markdownPattern)) urls.push(match[1]);
+    line = line.replace(markdownPattern, " ");
 
-  const angleMatches = [...trimmed.matchAll(/<\\s*(https?:\\/\\/[^>\\s]+)\\s*>/gi)];
-  if (angleMatches.length) return angleMatches.map((match) => match[1]);
+    const anglePattern = /<\s*(https?:\/\/[^>\s]+)\s*>/gi;
+    for (const match of line.matchAll(anglePattern)) urls.push(match[1]);
+    line = line.replace(anglePattern, " ");
 
-  const urls = [...trimmed.matchAll(/https?:\\/\\/[^\\s<>]+/gi)]
-    .map((match) => match[0].replace(/[),;]+$/, ""));
-  if (urls.length) return urls.filter(Boolean);
-
-  return trimmed.split(/\\r?\\n/).map((line) => line.trim()).filter(Boolean);
+    const barePattern = /https?:\/\/[^\s<>]+/gi;
+    for (const match of line.matchAll(barePattern)) {
+      urls.push(match[0].replace(/[)\]]+$/, ""));
+    }
+  }
+  return [...new Set(urls.filter(Boolean))];
 }
 
 function extractImageUrlFromText(value: string) {
@@ -146,7 +151,7 @@ function extractImageUrlFromText(value: string) {
 }
 
 function parseBatchUrls(value: string) {
-  return [...new Set(parseImageUrls(value))];
+  return parseImageUrls(value);
 }
 
 

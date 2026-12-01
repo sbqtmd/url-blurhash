@@ -7,6 +7,8 @@
 - 输入单个远程图片 URL 生成 BlurHash
 - 批量粘贴最多 20 个图片 URL，逐个生成并支持复制全部 Hash 或 Markdown
 - 拖放或选择最多 20 张本地图片生成 BlurHash（每张最大 10MB）
+- 单张图片加载最多等待 20 秒，超过 2000 万像素的图片会提示先缩小再处理
+- 图片缩放后最长边限制为 512 像素，再进行 BlurHash 编码
 - 图片预览、原始 BlurHash、Markdown 图片语法和 Fragment URL
 - 支持粘贴图片链接、Markdown 图片或带 `#blurhash` 的链接
 - 图片像素读取和 BlurHash 编码全部在浏览器本地执行
